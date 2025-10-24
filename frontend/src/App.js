@@ -6,34 +6,45 @@ const WS_URL = 'ws://localhost:3001';
 // Room themes with different colors
 const roomThemes = {
   oops: {
-    gradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 50%, #f093fb 100%)',
+    gradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
     cardBg: 'rgba(102, 126, 234, 0.15)',
     accent: '#667eea',
     accentLight: 'rgba(102, 126, 234, 0.2)',
-    name: 'OOP Concepts',
+    name: 'Object-Oriented Programming',
     icon: '💻',
     description: 'Discussing classes, objects, inheritance, and polymorphism',
     particleColor: '#667eea'
   },
-  dsa: {
-    gradient: 'linear-gradient(135deg, #11998e 0%, #38ef7d 50%, #0fd850 100%)',
+  dbms: {
+    gradient: 'linear-gradient(135deg, #11998e 0%, #38ef7d 100%)',
     cardBg: 'rgba(17, 153, 142, 0.15)',
     accent: '#11998e',
     accentLight: 'rgba(17, 153, 142, 0.2)',
-    name: 'Data Structures',
+    name: 'Database Management Systems',
     icon: '📊',
-    description: 'Algorithms and data structures discussions',
+    description: 'Exploring SQL, NoSQL, normalization, and database design',
     particleColor: '#11998e'
   },
-  webdev: {
-    gradient: 'linear-gradient(135deg, #f46b45 0%, #eea849 50%, #f46b45 100%)',
+  os: {
+    gradient: 'linear-gradient(135deg, #f46b45 0%, #eea849 100%)',
     cardBg: 'rgba(244, 107, 69, 0.15)',
     accent: '#f46b45',
     accentLight: 'rgba(244, 107, 69, 0.2)',
-    name: 'Web Development',
-    icon: '🌐',
-    description: 'Frontend and backend web technologies',
+    name: 'Operating Systems',
+    icon: '💻',
+    description: 'Understanding processes, threads, memory management, and scheduling',
     particleColor: '#f46b45'
+  },
+  custom: {
+    gradient: 'linear-gradient(135deg, #a29bfe 0%, #fd79a8 100%)',
+    cardBg: 'rgba(162, 155, 254, 0.15)',
+    accent: '#a29bfe',
+    accentLight: 'rgba(162, 155, 254, 0.2)',
+    name: 'Custom',
+    icon: '✨',
+    description: 'Create your own topic',
+    particleColor: '#a29bfe',
+    isCustom: true
   }
 };
 
@@ -98,6 +109,57 @@ const LoadingSpinner = ({ size = 20, color = '#ffffff' }) => (
 );
 
 function App() {
+  // Add global styles
+  React.useEffect(() => {
+    const styleTag = document.createElement('style');
+    styleTag.innerHTML = `
+      /* Reset and base styles */
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+          'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      /* Animations */
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes float {
+        0% {
+          transform: translateY(100vh) rotate(0deg);
+        }
+        100% {
+          transform: translateY(-100vh) rotate(360deg);
+        }
+      }
+
+      @keyframes fadeInUp {
+        from {
+          opacity: 0;
+          transform: translateY(20px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+    `;
+    document.head.appendChild(styleTag);
+    return () => {
+      document.head.removeChild(styleTag);
+    };
+  }, []);
   const [currentView, setCurrentView] = useState('auth'); // 'auth', 'lobby', or 'chatroom'
   const [username, setUsername] = useState('');
   const [rooms, setRooms] = useState([]);
@@ -179,8 +241,8 @@ function App() {
     
     switch (data.type) {
       case 'connectionEstablished':
-        console.log('Connection established, showing lobby');
-        setCurrentView('lobby');
+        console.log('Connection established, waiting for username');
+        // Stay on auth view to get username
         break;
         
       case 'usernameSet':
@@ -228,13 +290,63 @@ function App() {
         break;
       
       case 'message':
-        setMessages(prev => [...prev, {
-          sender: data.sender,
-          message: data.message,
-          isAgent: data.isAgent,
-          timestamp: data.timestamp,
-          isPartial: false
-        }]);
+        setMessages(prev => {
+          // If this is an agent message and the last message is a partial from the same agent,
+          // replace it instead of adding a duplicate
+          const lastMessage = prev[prev.length - 1];
+          if (data.isAgent && lastMessage && lastMessage.isAgent && 
+              lastMessage.sender === data.sender && lastMessage.isPartial) {
+            // Replace the last partial message with the final complete message
+            return [...prev.slice(0, -1), {
+              sender: data.sender,
+              message: data.message,
+              isAgent: data.isAgent,
+              timestamp: data.timestamp,
+              isPartial: false
+            }];
+          }
+          
+          // Otherwise, add as a new message
+          return [...prev, {
+            sender: data.sender,
+            message: data.message,
+            isAgent: data.isAgent,
+            timestamp: data.timestamp,
+            isPartial: false
+          }];
+        });
+        break;
+      
+      case 'messageComplete':
+        // Mark the last partial message as complete (no duplicate)
+        setMessages(prev => {
+          const lastMessage = prev[prev.length - 1];
+          if (lastMessage && lastMessage.isAgent && lastMessage.sender === data.sender && lastMessage.isPartial) {
+            // Just mark it as complete, don't add a new message
+            return [...prev.slice(0, -1), {
+              ...lastMessage,
+              isPartial: false,
+              timestamp: data.timestamp
+            }];
+          }
+          return prev; // No change if conditions don't match
+        });
+        break;
+      
+      case 'messageComplete':
+        // Mark the last partial message as complete (no duplicate)
+        setMessages(prev => {
+          const lastMessage = prev[prev.length - 1];
+          if (lastMessage && lastMessage.isAgent && lastMessage.sender === data.sender && lastMessage.isPartial) {
+            // Just mark it as complete, don't add a new message
+            return [...prev.slice(0, -1), {
+              ...lastMessage,
+              isPartial: false,
+              timestamp: data.timestamp
+            }];
+          }
+          return prev; // No change if conditions don't match
+        });
         break;
       
       case 'userJoined':
@@ -382,6 +494,33 @@ function App() {
     }
   };
 
+  // Delete a room
+  const handleDeleteRoom = async (roomId, e) => {
+    e.stopPropagation(); // Prevent card click
+    
+    if (!window.confirm('Are you sure you want to delete this room?')) {
+      return;
+    }
+    
+    try {
+      const response = await fetch(`${API_URL}/api/rooms/${roomId}`, {
+        method: 'DELETE'
+      });
+      
+      if (response.ok) {
+        // Remove room from state
+        setRooms(prev => prev.filter(room => room.id !== roomId));
+        alert('Room deleted successfully!');
+      } else {
+        const data = await response.json();
+        alert(data.error || 'Failed to delete room');
+      }
+    } catch (error) {
+      console.error('Error deleting room:', error);
+      alert('Failed to delete room. Please try again.');
+    }
+  };
+
   // Add a new reliable site field
   const addReliableSite = () => {
     setSiteCount(prev => prev + 1);
@@ -470,10 +609,8 @@ function App() {
         
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-          gap: '24px',
-          maxWidth: '1200px',
-          margin: '0 auto'
+          gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+          gap: '20px'
         }}>
           {rooms.map(room => {
             const theme = roomThemes[room.id] || roomThemes.oops;
@@ -482,77 +619,102 @@ function App() {
                 key={room.id}
                 onClick={() => handleJoinRoom(room.id)}
                 style={{
-                  background: 'rgba(255, 255, 255, 0.95)',
-                  borderRadius: '20px',
-                  padding: '30px',
-                  boxShadow: '0 10px 25px rgba(0, 0, 0, 0.05)',
+                  background: 'white',
+                  borderRadius: '16px',
+                  padding: '24px',
+                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)',
                   cursor: 'pointer',
-                  transition: 'all 0.3s ease',
-                  border: '2px solid #e2e8f0',
-                  position: 'relative',
-                  overflow: 'hidden',
-                  ':hover': {
-                    transform: 'translateY(-5px)',
-                    boxShadow: `0 15px 30px ${theme.accentLight}`,
-                    borderColor: theme.accent
-                  }
+                  transition: 'all 0.2s ease',
+                  border: '1px solid #e2e8f0',
+                  borderTop: `4px solid ${theme.accent}`,
+                  position: 'relative'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.transform = 'translateY(-4px)';
+                  e.currentTarget.style.boxShadow = `0 8px 24px ${theme.accentLight}`;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.transform = 'translateY(0)';
+                  e.currentTarget.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.08)';
                 }}
               >
-                <div style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: '8px',
-                  background: `linear-gradient(90deg, ${theme.accent}, ${theme.accentLight})`
-                }} />
+                {/* Delete button for custom rooms */}
+                {room.isCustom && (
+                  <button
+                    onClick={(e) => handleDeleteRoom(room.id, e)}
+                    style={{
+                      position: 'absolute',
+                      top: '12px',
+                      right: '12px',
+                      background: '#fee2e2',
+                      color: '#ef4444',
+                      border: 'none',
+                      borderRadius: '8px',
+                      padding: '6px 12px',
+                      fontSize: '12px',
+                      fontWeight: '600',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease',
+                      zIndex: 10
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.background = '#fecaca';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = '#fee2e2';
+                    }}
+                  >
+                    🗑️ Delete
+                  </button>
+                )}
                 
                 <div style={{
                   display: 'flex',
-                  alignItems: 'center',
+                  alignItems: 'flex-start',
                   gap: '16px',
                   marginBottom: '20px'
                 }}>
                   <div style={{
-                    width: '60px',
-                    height: '60px',
-                    borderRadius: '16px',
-                    background: `linear-gradient(135deg, ${theme.accent}, ${theme.accentLight})`,
+                    width: '52px',
+                    height: '52px',
+                    borderRadius: '12px',
+                    background: theme.accent,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     color: 'white',
-                    fontSize: '28px',
+                    fontSize: '24px',
                     flexShrink: 0
                   }}>
                     {theme.icon}
                   </div>
                   
-                  <h3 style={{
-                    margin: 0,
-                    color: theme.accent,
-                    fontSize: '22px',
-                    fontWeight: '700'
-                  }}>
-                    {room.name || theme.name}
-                  </h3>
+                  <div style={{ flex: 1 }}>
+                    <h3 style={{
+                      margin: '0 0 8px 0',
+                      color: theme.accent,
+                      fontSize: '18px',
+                      fontWeight: '700'
+                    }}>
+                      {room.name || theme.name}
+                    </h3>
+                    <p style={{
+                      color: '#64748b',
+                      margin: 0,
+                      fontSize: '14px',
+                      lineHeight: '1.6'
+                    }}>
+                      {room.description || theme.description}
+                    </p>
+                  </div>
                 </div>
                 
-                <p style={{
-                  color: '#475569',
-                  margin: '12px 0 0 0',
-                  fontSize: '15px',
-                  lineHeight: '1.6'
-                }}>
-                  {room.description || theme.description}
-                </p>
-                
                 {room.agent?.reliableSites?.length > 0 && (
-                  <div style={{ marginTop: '16px' }}>
+                  <div>
                     <p style={{
                       fontSize: '13px',
                       color: theme.accent,
-                      margin: '0 0 8px 0',
+                      margin: '0 0 10px 0',
                       fontWeight: '600'
                     }}>
                       Reliable Sources:
@@ -566,8 +728,8 @@ function App() {
                         <span key={idx} style={{
                           background: theme.accentLight,
                           color: theme.accent,
-                          padding: '4px 10px',
-                          borderRadius: '12px',
+                          padding: '6px 12px',
+                          borderRadius: '6px',
                           fontSize: '12px',
                           fontWeight: '600'
                         }}>
@@ -576,10 +738,10 @@ function App() {
                       ))}
                       {room.agent.reliableSites.length > 3 && (
                         <span style={{
-                          background: 'rgba(0,0,0,0.05)',
+                          background: '#f1f5f9',
                           color: '#64748b',
-                          padding: '4px 10px',
-                          borderRadius: '12px',
+                          padding: '6px 12px',
+                          borderRadius: '6px',
                           fontSize: '12px',
                           fontWeight: '600'
                         }}>
@@ -1064,34 +1226,56 @@ function App() {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'linear-gradient(135deg, #0c4a6e 0%, #0369a1 50%, #0284c7 100%)',
+        background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
         position: 'relative',
-        overflow: 'hidden',
-        fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
+        overflow: 'hidden'
       }}>
-        <FloatingParticles color="rgba(255, 255, 255, 0.5)" count={15} />
+        <FloatingParticles color="rgba(255, 255, 255, 0.2)" count={15} />
         
         <div style={{
-          background: 'rgba(255, 255, 255, 0.95)',
-          padding: '40px',
-          borderRadius: '20px',
-          boxShadow: '0 10px 30px rgba(0, 0, 0, 0.1)',
+          background: 'white',
+          padding: '48px 40px',
+          borderRadius: '24px',
+          boxShadow: '0 20px 60px rgba(0, 0, 0, 0.15)',
           width: '100%',
-          maxWidth: '400px',
+          maxWidth: '420px',
           textAlign: 'center',
           position: 'relative',
-          zIndex: 1,
-          animation: 'fadeInUp 0.5s ease-out'
+          zIndex: 1
         }}>
+          <div style={{
+            width: '80px',
+            height: '80px',
+            background: '#667eea',
+            borderRadius: '20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            margin: '0 auto 24px',
+            fontSize: '36px'
+          }}>
+            💬
+          </div>
           <h2 style={{
-            color: currentTheme.accent,
+            color: '#667eea',
             fontSize: '32px',
-            marginBottom: '30px',
+            marginBottom: '8px',
             fontWeight: '700'
-          }}>Welcome to ResearchRooms</h2>
-          
+          }}>ResearchRooms</h2>
+          <p style={{
+            color: '#64748b',
+            fontSize: '15px',
+            marginBottom: '32px'
+          }}>Connect. Chat. Create.</p>
           <form onSubmit={handleLogin}>
-            <div style={{ marginBottom: '20px' }}>
+            <div style={{ marginBottom: '20px', textAlign: 'left' }}>
+              <label style={{
+                display: 'block',
+                marginBottom: '8px',
+                color: '#475569',
+                fontSize: '14px',
+                fontWeight: '600'
+              }}>Your Username</label>
               <input
                 type="text"
                 placeholder="Enter your username"
@@ -1100,44 +1284,56 @@ function App() {
                 required
                 style={{
                   width: '100%',
-                  padding: '15px 20px',
+                  padding: '14px 16px',
                   borderRadius: '12px',
-                  border: `2px solid ${isConnected ? '#e2e8f0' : '#f1f5f9'}`,
-                  fontSize: '16px',
+                  border: '2px solid #e2e8f0',
+                  fontSize: '15px',
                   outline: 'none',
-                  transition: 'all 0.3s ease',
+                  transition: 'all 0.2s ease',
                   fontFamily: 'inherit'
+                }}
+                onFocus={(e) => {
+                  e.target.style.borderColor = '#667eea';
+                  e.target.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)';
+                }}
+                onBlur={(e) => {
+                  e.target.style.borderColor = '#e2e8f0';
+                  e.target.style.boxShadow = 'none';
                 }}
               />
             </div>
-            
             <button 
               type="submit" 
               disabled={!isConnected || !username.trim()}
               style={{
                 width: '100%',
-                padding: '15px',
-                background: isConnected && username.trim() 
-                  ? `linear-gradient(135deg, ${currentTheme.accent}, ${currentTheme.accent}dd)`
-                  : '#e2e8f0',
+                padding: '14px',
+                background: isConnected && username.trim() ? '#667eea' : '#e2e8f0',
                 color: isConnected && username.trim() ? 'white' : '#94a3b8',
                 border: 'none',
                 borderRadius: '12px',
                 fontSize: '16px',
                 fontWeight: '600',
                 cursor: isConnected && username.trim() ? 'pointer' : 'not-allowed',
-                transition: 'all 0.3s ease',
+                transition: 'all 0.2s ease',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '8px'
               }}
+              onMouseEnter={(e) => {
+                if (isConnected && username.trim()) {
+                  e.target.style.background = '#5568d3';
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (isConnected && username.trim()) {
+                  e.target.style.background = '#667eea';
+                }
+              }}
             >
               {isConnected ? (
-                <>
-                  <span>Enter Lobby</span>
-                  <span>→</span>
-                </>
+                username.trim() ? 'Enter Lobby' : 'Enter Username'
               ) : (
                 <>
                   <LoadingSpinner size={20} color="#94a3b8" />
@@ -1146,6 +1342,28 @@ function App() {
               )}
             </button>
           </form>
+          
+          <div style={{
+            marginTop: '24px',
+            padding: '10px 20px',
+            borderRadius: '20px',
+            background: isConnected ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+            border: `2px solid ${isConnected ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.2)'}`,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontSize: '14px',
+            fontWeight: '600',
+            color: isConnected ? '#22c55e' : '#ef4444'
+          }}>
+            <div style={{
+              width: '8px',
+              height: '8px',
+              borderRadius: '50%',
+              background: isConnected ? '#22c55e' : '#ef4444'
+            }} />
+            {isConnected ? 'Connected' : 'Connecting...'}
+          </div>
         </div>
         
         <style>{`

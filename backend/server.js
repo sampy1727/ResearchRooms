@@ -51,6 +51,9 @@ const rateLimit = new Map();
 const RATE_LIMIT_WINDOW = 60 * 1000; // 1 minute
 const MAX_REQUESTS_PER_WINDOW = 30; // Max requests per minute per user
 
+// Track active AI responses to prevent duplicates
+const activeAIResponses = new Map(); // key: userId+roomId, value: timestamp
+
 // Room data with research agents (now mutable to support custom rooms)
 let rooms = [
   {
@@ -403,9 +406,18 @@ function handleMessage(ws, data) {
         timestamp: new Date().toISOString()
       });
 
-      // Generate AI agent response using Gemini 2.5 Pro
+      // Generate AI agent response using Gemini 2.5 Pro only when explicitly mentioned
       if (data.message && data.message.trim().length > 0) {
-        generateAgentResponse(data.message, chatRoom, clientData.roomId, clientData.id);
+        // Check if message mentions @gemini (case insensitive)
+        const mentionsGemini = data.message.toLowerCase().includes('@gemini');
+        
+        if (mentionsGemini) {
+          // Remove @gemini from the message before sending to AI
+          const cleanedMessage = data.message.replace(/@gemini/gi, '').trim();
+          if (cleanedMessage.length > 0) {
+            generateAgentResponse(cleanedMessage, chatRoom, clientData.roomId, clientData.id);
+          }
+        }
       }
       break;
 
@@ -435,8 +447,31 @@ function broadcastToRoom(roomId, message, excludeWs = null) {
 }
 
 async function generateAgentResponse(userMessage, room, roomId, userId) {
-  // Check rate limiting
   const now = Date.now();
+  const responseKey = `${userId}_${roomId}`;
+  
+  console.log(`[AI] generateAgentResponse called for user ${userId} in room ${roomId}`);
+  console.log(`[AI] Message: "${userMessage}"`);
+  
+  // Check if there's already an active response for this user in this room
+  const lastResponseTime = activeAIResponses.get(responseKey);
+  if (lastResponseTime && (now - lastResponseTime) < 5000) {
+    console.log(`[AI] ⚠️ Duplicate AI response prevented for user: ${userId} (last response was ${now - lastResponseTime}ms ago)`);
+    return; // Prevent duplicate within 5 seconds
+  }
+  
+  // Mark this response as active
+  activeAIResponses.set(responseKey, now);
+  console.log(`[AI] ✅ Processing AI response for user ${userId}`);
+  
+  // Clean up old entries (older than 5 seconds)
+  for (const [key, timestamp] of activeAIResponses.entries()) {
+    if (now - timestamp > 5000) {
+      activeAIResponses.delete(key);
+    }
+  }
+  
+  // Check rate limiting
   const userRequests = rateLimit.get(userId) || [];
   
   // Remove old requests outside the current window
@@ -521,9 +556,16 @@ User question: ${userMessage}`;
       }
     }
 
-    // Send final complete message
+    // Send typing indicator off and mark message as complete
     broadcastToRoom(roomId, {
-      type: 'message',
+      type: 'typing',
+      isTyping: false,
+      sender: room.agent.name
+    });
+    
+    // Send final message completion (convert last partial to complete)
+    broadcastToRoom(roomId, {
+      type: 'messageComplete',
       sender: room.agent.name,
       message: fullResponse,
       isAgent: true,
