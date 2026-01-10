@@ -19,7 +19,7 @@ if (!process.env.GEMINI_API_KEY) {
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 const model = genAI.getGenerativeModel({ 
-  model: 'gemini-2.5-pro',
+  model: 'gemini-2.5-flash',
   generationConfig: {
     temperature: 0.7,
     topP: 0.9,
@@ -53,6 +53,9 @@ const MAX_REQUESTS_PER_WINDOW = 30; // Max requests per minute per user
 
 // Track active AI responses to prevent duplicates
 const activeAIResponses = new Map(); // key: userId+roomId, value: timestamp
+
+// Store conversation history for contextualized summaries
+const conversationHistory = new Map(); // key: roomId, value: array of messages
 
 // Room data with research agents (now mutable to support custom rooms)
 let rooms = [
@@ -100,6 +103,58 @@ let rooms = [
 // Store connected clients with their metadata
 const clients = new Map();
 
+// User roles and permissions
+const USER_ROLES = {
+  ADMIN: 'admin',
+  MODERATOR: 'moderator', 
+  STUDENT: 'student',
+  GUEST: 'guest'
+};
+
+const PERMISSIONS = {
+  [USER_ROLES.ADMIN]: {
+    canDeleteAnyRoom: true,
+    canCreateRoom: true,
+    canKickUsers: true,
+    canViewSummary: true,
+    canSendMessage: true
+  },
+  [USER_ROLES.MODERATOR]: {
+    canDeleteAnyRoom: false,
+    canCreateRoom: true,
+    canKickUsers: true,
+    canViewSummary: true,
+    canSendMessage: true
+  },
+  [USER_ROLES.STUDENT]: {
+    canDeleteAnyRoom: false,
+    canCreateRoom: false,
+    canKickUsers: false,
+    canViewSummary: true,
+    canSendMessage: true
+  },
+  [USER_ROLES.GUEST]: {
+    canDeleteAnyRoom: false,
+    canCreateRoom: false,
+    canKickUsers: false,
+    canViewSummary: false,
+    canSendMessage: false
+  }
+};
+
+// Enhanced user data with roles
+const getUserRole = (username) => {
+  // Simple role assignment logic - can be enhanced with database
+  if (username.includes('admin')) return USER_ROLES.ADMIN;
+  if (username.includes('mod')) return USER_ROLES.MODERATOR;
+  if (username.includes('guest')) return USER_ROLES.GUEST;
+  return USER_ROLES.STUDENT; // Default role
+};
+
+const hasPermission = (userRole, permission) => {
+  return PERMISSIONS[userRole]?.[permission] || false;
+};
+
 // Test endpoint
 app.get('/api/test', (req, res) => {
   res.json({ message: 'Backend is working!' });
@@ -108,6 +163,104 @@ app.get('/api/test', (req, res) => {
 // REST endpoint to get available rooms
 app.get('/api/rooms', (req, res) => {
   res.json(rooms);
+});
+
+// REST endpoint to generate contextualized summary for a room
+app.get('/api/rooms/:roomId/summary', async (req, res) => {
+  try {
+    const { roomId } = req.params;
+    const room = rooms.find(r => r.id === roomId);
+    
+    if (!room) {
+      return res.status(404).json({ error: 'Room not found' });
+    }
+    
+    // For demo purposes, we'll allow summary access
+    // In production, you'd extract user info from JWT/session
+    const username = req.query.username || 'student_demo';
+    const userRole = getUserRole(username);
+    
+    // Check if user has permission to view summaries
+    if (!hasPermission(userRole, 'canViewSummary')) {
+      return res.status(403).json({ 
+        error: 'You do not have permission to view room summaries',
+        requiredRole: 'student or higher'
+      });
+    }
+    
+    const roomHistory = conversationHistory.get(roomId) || [];
+    
+    if (roomHistory.length === 0) {
+      return res.json({
+        summary: 'No conversation history available for this room yet.',
+        messageCount: 0,
+        topics: [],
+        keyPoints: [],
+        userRole: userRole
+      });
+    }
+    
+    // Generate contextualized summary using AI
+    const summaryPrompt = `You are ${room.agent.name}, a specialized AI research assistant for ${room.name}.
+
+Room Topic: ${room.description}
+Available Resources: ${room.agent.reliableSites.map(site => `${site.name}: ${site.url}`).join(', ')}
+Requesting User Role: ${userRole}
+
+Conversation History (last 20 messages):
+${roomHistory.slice(-20).map(msg => `${msg.sender} (${msg.userRole || 'unknown'}): ${msg.message}`).join('\n')}
+
+Please provide a contextualized summary that includes:
+1. Main topics discussed
+2. Key learning points
+3. Important questions answered
+4. Recommended next steps or resources
+5. Overall progress in understanding ${room.name}
+6. Role-appropriate insights (tailor depth to ${userRole} role)
+
+Keep the summary concise (200-300 words) and educational.`;
+
+    const summaryChat = model.startChat({
+      history: [
+        {
+          role: 'user',
+          parts: [{ text: summaryPrompt }],
+        },
+      ],
+      generationConfig: {
+        maxOutputTokens: 500,
+        temperature: 0.3, // Lower temperature for more factual summaries
+      },
+    });
+
+    const result = await summaryChat.sendMessage("Generate the summary now");
+    const summary = result.response.text();
+    
+    // Extract topics and key points (simplified approach)
+    const topics = [...new Set(roomHistory
+      .filter(msg => msg.message.includes('?') || msg.message.length > 50)
+      .map(msg => msg.message.split(' ').slice(0, 3).join(' '))
+      .slice(0, 5))];
+    
+    res.json({
+      summary: summary,
+      messageCount: roomHistory.length,
+      topics: topics,
+      keyPoints: roomHistory
+        .filter(msg => msg.sender !== room.agent.name)
+        .map(msg => msg.message)
+        .slice(0, 3),
+      userRole: userRole,
+      lastUpdated: new Date().toISOString()
+    });
+    
+  } catch (error) {
+    console.error('Error generating summary:', error);
+    res.status(500).json({ 
+      error: 'Failed to generate summary',
+      details: error.message 
+    });
+  }
 });
 
 // REST endpoint to create a custom room
@@ -229,13 +382,15 @@ app.delete('/api/rooms/:roomId', (req, res) => {
 wss.on('connection', (ws) => {
   console.log('New client connected');
   
-  // Initialize client data
+  // Initialize client data with role-based access
   const clientData = {
     id: Date.now().toString(36) + Math.random().toString(36).substr(2),
     username: null,
     roomId: null,
     lastActivity: Date.now(),
-    isTyping: false
+    isTyping: false,
+    role: USER_ROLES.GUEST, // Default role until username is set
+    permissions: PERMISSIONS[USER_ROLES.GUEST]
   };
   clients.set(ws, clientData);
 
@@ -332,10 +487,19 @@ function handleMessage(ws, data) {
 
   switch (data.type) {
     case 'setUsername':
+      // Assign role based on username
+      const userRole = getUserRole(data.username);
       clientData.username = data.username;
+      clientData.role = userRole;
+      clientData.permissions = PERMISSIONS[userRole];
+      
+      console.log(`User ${data.username} assigned role: ${userRole}`);
+      
       ws.send(JSON.stringify({
         type: 'usernameSet',
-        success: true
+        success: true,
+        userRole: userRole,
+        permissions: clientData.permissions
       }));
       break;
 
@@ -395,15 +559,36 @@ function handleMessage(ws, data) {
         return;
       }
 
+      // Check messaging permissions
+      if (!hasPermission(clientData.role, 'canSendMessage')) {
+        ws.send(JSON.stringify({
+          type: 'error',
+          message: 'You do not have permission to send messages in this room'
+        }));
+        return;
+      }
+
       const chatRoom = rooms.find(r => r.id === clientData.roomId); // Renamed to avoid shadowing
       
-      // Broadcast user message to all in room
+      // Store message in conversation history
+      const roomHistory = conversationHistory.get(clientData.roomId) || [];
+      roomHistory.push({
+        sender: clientData.username,
+        message: data.message,
+        timestamp: new Date().toISOString(),
+        isAgent: false,
+        userRole: clientData.role
+      });
+      conversationHistory.set(clientData.roomId, roomHistory);
+      
+      // Broadcast user message to all in room with role info
       broadcastToRoom(clientData.roomId, {
         type: 'message',
         sender: clientData.username,
         message: data.message,
         isAgent: false,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
+        userRole: clientData.role
       });
 
       // Generate AI agent response using Gemini 2.5 Pro only when explicitly mentioned
@@ -521,6 +706,12 @@ User question: ${userMessage}`;
       generationConfig: {
         maxOutputTokens: 1000,
       },
+      // Enable the URL Context tool so the model can fetch and use content from URLs found in the prompt/history
+      tools: [
+        {
+          "url_context": {}
+        }
+      ]
     });
 
     // Send typing indicator
@@ -571,6 +762,16 @@ User question: ${userMessage}`;
       isAgent: true,
       timestamp: new Date().toISOString()
     });
+
+    // Store AI response in conversation history
+    const aiRoomHistory = conversationHistory.get(roomId) || [];
+    aiRoomHistory.push({
+      sender: room.agent.name,
+      message: fullResponse,
+      timestamp: new Date().toISOString(),
+      isAgent: true
+    });
+    conversationHistory.set(roomId, aiRoomHistory);
 
   } catch (error) {
     console.error('Error generating AI response:', error);

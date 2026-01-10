@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 
 const API_URL = 'http://localhost:3001';
 const WS_URL = 'ws://localhost:3001';
@@ -166,16 +166,14 @@ function App() {
   const [currentRoom, setCurrentRoom] = useState(null);
   const [messages, setMessages] = useState([]);
   const [isConnected, setIsConnected] = useState(false);
-  const [isTyping, setIsTyping] = useState(false);
-  const [typingMessage, setTypingMessage] = useState('');
-  const [onlineUsers, setOnlineUsers] = useState([]);
-  const [isSending, setIsSending] = useState(false);
   const [showCreateRoomModal, setShowCreateRoomModal] = useState(false);
   const [siteCount, setSiteCount] = useState(1); // Track number of site fields
+  const [summary, setSummary] = useState(null);
+  const [showSummary, setShowSummary] = useState(false);
+  const [userRole, setUserRole] = useState('');
   
   const wsRef = useRef(null);
   const messagesEndRef = useRef(null);
-  const typingTimeoutRef = useRef(null);
   const messageInputRef = useRef(null);
   
   // Refs for create room form
@@ -191,7 +189,6 @@ function App() {
     return roomThemes[currentRoom.id] || roomThemes.oops;
   };
 
-  const currentTheme = getCurrentTheme();
 
   // Fetch available rooms on component mount
   useEffect(() => {
@@ -247,6 +244,9 @@ function App() {
         
       case 'usernameSet':
         console.log('Username set successfully');
+        if (data.userRole) {
+          setUserRole(data.userRole);
+        }
         setCurrentView('lobby');
         break;
       
@@ -256,15 +256,6 @@ function App() {
         setCurrentView('chatroom');
         break;
       
-      case 'typing':
-        setIsTyping(data.isTyping);
-        if (data.isTyping) {
-          setTypingMessage(`${data.sender} is typing...`);
-        } else {
-          setTypingMessage('');
-        }
-        break;
-        
       case 'messageUpdate':
         setMessages(prev => {
           const newMessages = [...prev];
@@ -333,22 +324,6 @@ function App() {
         });
         break;
       
-      case 'messageComplete':
-        // Mark the last partial message as complete (no duplicate)
-        setMessages(prev => {
-          const lastMessage = prev[prev.length - 1];
-          if (lastMessage && lastMessage.isAgent && lastMessage.sender === data.sender && lastMessage.isPartial) {
-            // Just mark it as complete, don't add a new message
-            return [...prev.slice(0, -1), {
-              ...lastMessage,
-              isPartial: false,
-              timestamp: data.timestamp
-            }];
-          }
-          return prev; // No change if conditions don't match
-        });
-        break;
-      
       case 'userJoined':
         setMessages(prev => [...prev, {
           type: 'system',
@@ -374,15 +349,6 @@ function App() {
     }
   };
 
-  const handleSetUsername = (e) => {
-    e.preventDefault();
-    if (username.trim() && wsRef.current && isConnected) {
-      wsRef.current.send(JSON.stringify({
-        type: 'setUsername',
-        username: username.trim()
-      }));
-    }
-  };
 
   const handleJoinRoom = (roomId) => {
     if (wsRef.current && isConnected && username) {
@@ -491,6 +457,26 @@ function App() {
     } catch (error) {
       console.error('Error creating room:', error);
       alert('Failed to create room. Please try again.');
+    }
+  };
+
+  // Fetch contextualized summary for current room
+  const handleGetSummary = async () => {
+    if (!currentRoom) return;
+    
+    try {
+      const response = await fetch(`${API_URL}/api/rooms/${currentRoom.id}/summary?username=${encodeURIComponent(username)}`);
+      const data = await response.json();
+      
+      if (response.ok) {
+        setSummary(data);
+        setShowSummary(true);
+      } else {
+        alert(data.error || 'Failed to generate summary');
+      }
+    } catch (error) {
+      console.error('Error fetching summary:', error);
+      alert('Failed to fetch summary. Please try again.');
     }
   };
 
@@ -1095,12 +1081,20 @@ function App() {
             <h2 className="text-2xl font-bold">{currentRoom?.name}</h2>
             <p className="text-indigo-200 text-sm">Agent: {currentRoom?.agent.name}</p>
           </div>
-          <button
-            onClick={handleLeaveRoom}
-            className="px-4 py-2 bg-white text-indigo-600 rounded-lg hover:bg-indigo-50 transition-colors font-medium"
-          >
-            Leave Room
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={handleGetSummary}
+              className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
+            >
+              📋 Summary
+            </button>
+            <button
+              onClick={handleLeaveRoom}
+              className="px-4 py-2 bg-white text-indigo-600 rounded-lg hover:bg-indigo-50 transition-colors font-medium"
+            >
+              Leave Room
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1163,6 +1157,16 @@ function App() {
                     <span className="font-bold text-sm">
                       {isAgent ? '🤖' : '👤'} {msg.sender}
                     </span>
+                    {msg.userRole && (
+                      <span className={`text-xs px-2 py-0.5 rounded-full ${
+                        msg.userRole === 'admin' ? 'bg-red-500 text-white' :
+                        msg.userRole === 'moderator' ? 'bg-orange-500 text-white' :
+                        msg.userRole === 'student' ? 'bg-blue-500 text-white' :
+                        'bg-gray-500 text-white'
+                      }`}>
+                        {msg.userRole}
+                      </span>
+                    )}
                     {isAgent && (
                       <span className="text-xs bg-white bg-opacity-20 px-2 py-0.5 rounded-full">
                         AI Agent
@@ -1204,6 +1208,194 @@ function App() {
           </div>
         </form>
       </div>
+
+      {/* Summary Modal */}
+      {showSummary && summary && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1000,
+          padding: '20px'
+        }}
+        onClick={() => setShowSummary(false)}
+        >
+          <div style={{
+            background: 'white',
+            borderRadius: '20px',
+            padding: '40px',
+            maxWidth: '700px',
+            width: '100%',
+            maxHeight: '80vh',
+            overflowY: 'auto',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.3)',
+            animation: 'fadeInUp 0.3s ease-out'
+          }}
+          onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '24px'
+            }}>
+              <h2 style={{
+                margin: 0,
+                fontSize: '28px',
+                fontWeight: '700',
+                color: '#1e293b'
+              }}>
+                📋 Contextualized Summary
+              </h2>
+              <button
+                onClick={() => setShowSummary(false)}
+                style={{
+                  background: '#f1f5f9',
+                  border: 'none',
+                  borderRadius: '50%',
+                  width: '40px',
+                  height: '40px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  fontSize: '20px',
+                  color: '#64748b'
+                }}
+              >
+                ×
+              </button>
+            </div>
+            
+            <div style={{
+              background: '#f8fafc',
+              borderRadius: '12px',
+              padding: '20px',
+              marginBottom: '20px'
+            }}>
+              <p style={{
+                margin: 0,
+                fontSize: '14px',
+                color: '#64748b',
+                marginBottom: '10px'
+              }}>
+                <strong>Messages Analyzed:</strong> {summary.messageCount}
+              </p>
+              <p style={{
+                margin: 0,
+                fontSize: '14px',
+                color: '#64748b',
+                marginBottom: '10px'
+              }}>
+                <strong>Last Updated:</strong> {new Date(summary.lastUpdated).toLocaleString()}
+              </p>
+              {summary.userRole && (
+                <p style={{
+                  margin: 0,
+                  fontSize: '14px',
+                  color: '#64748b'
+                }}>
+                  <strong>Your Role:</strong> <span className={`px-2 py-1 rounded text-xs font-medium ${
+                    summary.userRole === 'admin' ? 'bg-red-100 text-red-800' :
+                    summary.userRole === 'moderator' ? 'bg-orange-100 text-orange-800' :
+                    summary.userRole === 'student' ? 'bg-blue-100 text-blue-800' :
+                    'bg-gray-100 text-gray-800'
+                  }`}>{summary.userRole}</span>
+                </p>
+              )}
+            </div>
+
+            <div style={{
+              marginBottom: '20px'
+            }}>
+              <h3 style={{
+                margin: '0 0 12px 0',
+                fontSize: '18px',
+                fontWeight: '600',
+                color: '#1e293b'
+              }}>
+                📝 Summary
+              </h3>
+              <p style={{
+                margin: 0,
+                fontSize: '16px',
+                lineHeight: '1.6',
+                color: '#374151',
+                whiteSpace: 'pre-wrap'
+              }}>
+                {summary.summary}
+              </p>
+            </div>
+
+            {summary.topics && summary.topics.length > 0 && (
+              <div style={{
+                marginBottom: '20px'
+              }}>
+                <h3 style={{
+                  margin: '0 0 12px 0',
+                  fontSize: '18px',
+                  fontWeight: '600',
+                  color: '#1e293b'
+                }}>
+                  🏷️ Topics Discussed
+                </h3>
+                <div style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '8px'
+                }}>
+                  {summary.topics.map((topic, index) => (
+                    <span key={index} style={{
+                      background: '#e0e7ff',
+                      color: '#3730a3',
+                      padding: '6px 12px',
+                      borderRadius: '20px',
+                      fontSize: '14px',
+                      fontWeight: '500'
+                    }}>
+                      {topic}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {summary.keyPoints && summary.keyPoints.length > 0 && (
+              <div>
+                <h3 style={{
+                  margin: '0 0 12px 0',
+                  fontSize: '18px',
+                  fontWeight: '600',
+                  color: '#1e293b'
+                }}>
+                  💡 Key Questions
+                </h3>
+                <ul style={{
+                  margin: 0,
+                  paddingLeft: '20px',
+                  color: '#374151'
+                }}>
+                  {summary.keyPoints.map((point, index) => (
+                    <li key={index} style={{
+                      marginBottom: '8px',
+                      fontSize: '15px',
+                      lineHeight: '1.5'
+                    }}>
+                      {point}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 
